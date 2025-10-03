@@ -2,6 +2,7 @@
 using PredictiveMaintenanceAPI.Services;
 using PredictiveMaintenanceSystem;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace PredictiveMaintenanceAPI.Controllers
 {
@@ -14,7 +15,11 @@ namespace PredictiveMaintenanceAPI.Controllers
         private readonly NotificationService _notificationService;
         private readonly IConfiguration _config;
 
-        public InferenceController(PredictionService predictionService, ILogger<InferenceController> logger, NotificationService notificationService, IConfiguration config)
+        public InferenceController(
+            PredictionService predictionService,
+            ILogger<InferenceController> logger,
+            NotificationService notificationService,
+            IConfiguration config)
         {
             _predictionService = predictionService;
             _logger = logger;
@@ -23,45 +28,56 @@ namespace PredictiveMaintenanceAPI.Controllers
         }
 
         [HttpPost]
-        public ActionResult<ModelOutput> Post([FromBody] ModelInput input)
+        public async Task<ActionResult<ModelOutput>> Post([FromBody] ModelInput input)
         {
-            var inputJson = JsonSerializer.Serialize(input);
-            _logger.LogInformation("Received Inference Request: {@Input}", inputJson);
-            
-            var prediction = _predictionService.Predict(input);
-
-            double threshold = _config.GetValue<double>("AlertSettings:FailureThreshold");
-            if (prediction.Probability > threshold)
+            try
             {
-                string alertMessage = $@"
-                🚨 Alert: Machine failure probability is {prediction.Probability:P2}!
+                var inputJson = JsonSerializer.Serialize(input);
+                _logger.LogInformation("Received Inference Request: {@Input}", inputJson);
 
-                Machine ID: {input.MachineID}
-                Timestamp: {input.Timestamp}
-                Temperature (last): {input.Temperature_last}
-                Vibration (last): {input.Vibration_last}
-                Pressure (last): {input.Pressure_last}
-                Run Time (hours, last): {input.RunTimeHours_last}
+                // Use async prediction with MLflow tracking
+                var prediction = await _predictionService.PredictAsync(input);
 
-                Temperature (mean): {input.Temperature_mean}
-                Temperature (std): {input.Temperature_std}
-                Vibration (mean): {input.Vibration_mean}
-                Vibration (std): {input.Vibration_std}
-                Vibration (rms): {input.Vibration_rms}
-                Vibration (spec energy): {input.Vibration_spec_energy}
-                Pressure (mean): {input.Pressure_mean}
-                Pressure (std): {input.Pressure_std}
+                double threshold = _config.GetValue<double>("AlertSettings:FailureThreshold", 0.7);
+                if (prediction.Probability > threshold)
+                {
+                    string alertMessage = $@"
+                    🚨 Alert: Machine failure probability is {prediction.Probability:P2}!
 
-                Prediction: {(prediction.WillFailWithin2h ? "Likely to fail within 2 hours" : "Unlikely to fail within 2 hours")}
-                Raw Score: {prediction.Score:F4}
-                ";
+                    Machine ID: {input.MachineID}
+                    Timestamp: {input.Timestamp}
+                    Temperature (last): {input.Temperature_last}
+                    Vibration (last): {input.Vibration_last}
+                    Pressure (last): {input.Pressure_last}
+                    Run Time (hours, last): {input.RunTimeHours_last}
 
-                // Send Email
-                _notificationService.SendEmailAlert("Critical Machine Alert", alertMessage);
+                    Temperature (mean): {input.Temperature_mean}
+                    Temperature (std): {input.Temperature_std}
+                    Vibration (mean): {input.Vibration_mean}
+                    Vibration (std): {input.Vibration_std}
+                    Vibration (rms): {input.Vibration_rms}
+                    Vibration (spec energy): {input.Vibration_spec_energy}
+                    Pressure (mean): {input.Pressure_mean}
+                    Pressure (std): {input.Pressure_std}
 
+                    Prediction: {(prediction.WillFailWithin2h ? "Likely to fail within 2 hours" : "Unlikely to fail within 2 hours")}
+                    Raw Score: {prediction.Score:F4}
+                    Failure Probability: {prediction.Probability:P2}
+                    ";
+
+                    // Send Email
+                    _notificationService.SendEmailAlert("Critical Machine Alert", alertMessage);
+                    _logger.LogWarning("High failure probability alert sent for Machine {MachineID}", input.MachineID);
+                }
+
+                _logger.LogInformation("Prediction completed - Probability: {Probability}", prediction.Probability);
+                return Ok(prediction);
             }
-
-            return Ok(prediction);
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error during prediction for Machine {MachineID}", input.MachineID);
+                return StatusCode(500, $"Prediction failed: {ex.Message}");
+            }
         }
     }
 }

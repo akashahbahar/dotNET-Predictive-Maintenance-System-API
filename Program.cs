@@ -6,12 +6,18 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddControllers();
 
-// Register PredictionService as a singleton (since the model is loaded once and reused)
+builder.Services.AddLogging();
+
+// Register HTTP Client for MLflow
+builder.Services.AddHttpClient<MLflowService>();
+
+// Register services - IMPORTANT: Register MLflowService BEFORE PredictionService
+builder.Services.AddSingleton<MLflowService>();
 builder.Services.AddSingleton<PredictionService>();
+builder.Services.AddSingleton<NotificationService>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddSingleton<NotificationService>();
 
 // Add CORS
 builder.Services.AddCors(options =>
@@ -19,9 +25,12 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowReactApp",
         policy =>
         {
-            policy.WithOrigins("http://localhost:64675") // React dev server
-                  .AllowAnyHeader()
-                  .AllowAnyMethod();
+            policy.WithOrigins(
+                "http://localhost:3000",   // React dev server
+                "http://localhost:30002"   // Frontend exposed NodePort
+            )
+            .AllowAnyHeader()
+            .AllowAnyMethod();
         });
 });
 
@@ -36,11 +45,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
 app.UseAuthorization();
-
 app.UseCors("AllowReactApp");
-
 app.MapControllers();
 
 app.Run();
