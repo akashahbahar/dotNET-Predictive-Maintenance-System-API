@@ -49,4 +49,15 @@ app.UseAuthorization();
 app.UseCors("AllowReactApp");
 app.MapControllers();
 
+app.MapGet("/health", () => 
+{
+    return Results.Ok(new { 
+        status = "Healthy", 
+        timestamp = DateTime.UtcNow,
+        service = "Predictive Maintenance API"
+    });
+});
+
+app.MapGet("/", () => "Predictive Maintenance API is running!");
+
 app.Run();

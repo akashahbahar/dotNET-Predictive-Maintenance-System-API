@@ -1,31 +1,23 @@
-﻿# Use the official .NET 8 SDK image for build
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+﻿# Build stage
+FROM mcr.microsoft.com/dotnet/sdk:6.0 AS build
 WORKDIR /src
 
-# Copy csproj files and restore as distinct layers
-COPY ["PredictiveMaintenance.API/PredictiveMaintenance.API.csproj", "PredictiveMaintenance.API/"]
-COPY ["PredictiveMaintenanceSystem/PredictiveMaintenanceSystem.csproj", "PredictiveMaintenanceSystem/"]
-RUN dotnet restore "PredictiveMaintenance.API/PredictiveMaintenance.API.csproj"
+# Copy project file and restore dependencies
+COPY *.csproj .
+RUN dotnet restore
 
-# Copy the rest of the source code
-COPY PredictiveMaintenance.API/. ./PredictiveMaintenance.API/
-COPY PredictiveMaintenanceSystem/. ./PredictiveMaintenanceSystem/
-
-WORKDIR /src/PredictiveMaintenance.API
+# Copy everything else and build
+COPY . .
 RUN dotnet publish -c Release -o /app/publish
 
-# Build runtime image
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+# Runtime stage
+FROM mcr.microsoft.com/dotnet/aspnet:6.0 AS final
 WORKDIR /app
-
-# Expose port 80 in the container
-EXPOSE 80
-
-# Copy published app
 COPY --from=build /app/publish .
 
-# If your model.zip is generated at build time and needed at runtime, ensure it's copied:
-# (Uncomment if needed, or ensure your .csproj copies it to output)
-# COPY PredictiveMaintenanceSystem/model.zip ./model.zip
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -f http://localhost:80/health || exit 1
 
+EXPOSE 80
 ENTRYPOINT ["dotnet", "PredictiveMaintenance.API.dll"]
